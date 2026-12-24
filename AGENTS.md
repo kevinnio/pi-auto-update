@@ -10,7 +10,8 @@ One concern per file; nothing here is a framework.
 | --- | --- |
 | `src/index.ts` | Extension entry: session hook and `/update` command. The only file in the `pi` manifest. |
 | `src/auto-update.ts` | Policy: when a check runs, when the user hears about it. |
-| `src/pi-update.ts` | Running `pi update --all` and the stale-cache retry. |
+| `src/pi-update.ts` | Running `pi update --all` (or extensions, git pull and rebuild for a source checkout) and the stale-cache retry. |
+| `src/source.ts` | I/O only: detecting that pi runs from a git checkout and where its root is. |
 | `src/changes.ts` | Pure decisions: what changed, how to read pi's output. |
 | `src/snapshot.ts` | I/O only: reading the state pi mutates. |
 | `src/lock.ts` | Cross-process lock so two sessions never update at once. |
@@ -21,7 +22,7 @@ One concern per file; nothing here is a framework.
 
 ## How it works
 
-On session start, run `pi update --all` out of sight. pi tells the user about pending package updates at every startup, so a timer here would leave them hearing about updates the plugin never made; the lock, not a cooldown, is what bounds the work. Output is logged, never inherited. Whether anything changed is decided by diffing what pi left on disk, since its output cannot answer that.
+On session start, run `pi update --all` out of sight. When pi runs from a git clone of its own repository, installed packages are updated with `pi update --extensions` and pi itself with `git pull --ff-only` followed by a rebuild (`npm ci` only when the lockfile moved, then `hydrate:model-data` if the repo has it and `build`), instead of npm's latest release. pi tells the user about pending package updates at every startup, so a timer here would leave them hearing about updates the plugin never made; the lock, not a cooldown, is what bounds the work. Output is logged, never inherited. Whether anything changed is decided by diffing what pi left on disk, since its output cannot answer that.
 
 ## Invariants (do not break these)
 
@@ -41,7 +42,7 @@ On session start, run `pi update --all` out of sight. pi tells the user about pe
 npm test
 ```
 
-`node:test` + type stripping, no test deps, Node 22+. Covers the pure logic in `src/changes.ts`, the notice policy in `src/auto-update.ts`, and the retry sequencing in `src/pi-update.ts` (through an injected runner); the actual spawn/fs wrappers are intentionally untested. CI runs it on Linux and Windows. Detection is the part most likely to regress silently, so add cases from real log output.
+`node:test` + type stripping, no test deps, Node 22+. Covers the pure logic in `src/changes.ts`, the notice policy in `src/auto-update.ts`, the retry and source-update sequencing in `src/pi-update.ts` (through an injected runner), and source-checkout detection in `src/source.ts` against temp directories; the actual spawn wrappers are intentionally untested. CI runs it on Linux and Windows. Detection is the part most likely to regress silently, so add cases from real log output.
 
 ## Conventions
 

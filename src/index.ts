@@ -38,7 +38,7 @@ export default function (pi: ExtensionAPI) {
 				return;
 			}
 
-			ctx.ui.notify("pi auto-update: running pi update --all...", "info");
+			ctx.ui.notify("pi auto-update: updating...", "info");
 			await maybeUpdate(true, ctx);
 		},
 	});

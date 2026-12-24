@@ -18,6 +18,23 @@ export function changedNames(before: FsState, after: FsState): string[] {
 	return [...names];
 }
 
+// capture appends the exit code as its own last line; null when the command never
+// reported one (killed on timeout, spawn error)
+export function exitCode(output: string): number | null {
+	const match = /\nexit code: (\d+)\s*$/.exec(output);
+
+	return match ? Number(match[1]) : null;
+}
+
+export function succeeded(output: string): boolean {
+	return exitCode(output) === 0;
+}
+
+// the command's own output, without the exit-code line capture appends
+export function commandOutput(output: string): string {
+	return output.replace(/\nexit code: [^\n]*\s*$/, "").trim();
+}
+
 export function selfUpdated(output: string): boolean {
 	return /updated pi from \d/i.test(output);
 }

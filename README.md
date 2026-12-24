@@ -29,6 +29,8 @@ pi install https://github.com/kevinnio/pi-auto-update
 
 pi prints its own "Package updates are available" notice. That only reports updates, this extension is what applies them.
 
+If pi runs from a git clone of its repository, the clone is pulled and rebuilt instead of updating pi from npm. Installed packages update as usual.
+
 Auto-update runs when you start an interactive pi session, and not when you are offline (`PI_OFFLINE=1`, `--offline`) or running pi once through `-p` or `--mode print|json`.
 
 ## Files it writes

@@ -1,6 +1,16 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { cacheClean, changedNames, changedPackages, hasChanges, isWindowsLockFailure, selfUpdated } from "../src/changes.ts";
+import {
+	cacheClean,
+	changedNames,
+	changedPackages,
+	commandOutput,
+	exitCode,
+	hasChanges,
+	isWindowsLockFailure,
+	selfUpdated,
+	succeeded,
+} from "../src/changes.ts";
 
 // verbatim from a no-op run: pi prints "Updated packages" unconditionally, so only the
 // diff of what it left on disk can tell this apart from a real update
@@ -189,5 +199,31 @@ describe("isWindowsLockFailure", () => {
 	it("leaves real failures to the failure notification", () => {
 		assert.equal(isWindowsLockFailure("npm error 404 not found", "win32"), false);
 		assert.equal(isWindowsLockFailure("exit code: 1", "win32"), false);
+	});
+});
+
+describe("captured output", () => {
+	it("reads the exit code capture appends", () => {
+		assert.equal(exitCode("done\nexit code: 0"), 0);
+		assert.equal(exitCode("fatal: diverged\nexit code: 1\n"), 1);
+		assert.equal(exitCode("\nexit code: 1"), 1);
+	});
+
+	it("has no exit code when the command was killed or never spawned", () => {
+		assert.equal(exitCode("building...\nexit code: killed"), null);
+		assert.equal(exitCode("\nspawn error: ENOENT"), null);
+		assert.equal(exitCode(""), null);
+	});
+
+	it("only counts a zero exit code as success", () => {
+		assert.equal(succeeded("ok\nexit code: 0"), true);
+		assert.equal(succeeded("bad\nexit code: 1"), false);
+		assert.equal(succeeded("killed\nexit code: killed"), false);
+	});
+
+	it("strips the exit-code line from the command's own output", () => {
+		assert.equal(commandOutput("aaaaaaa\nexit code: 0"), "aaaaaaa");
+		assert.equal(commandOutput("\nexit code: 0"), "");
+		assert.equal(commandOutput("line\nexit code: 1"), "line");
 	});
 });

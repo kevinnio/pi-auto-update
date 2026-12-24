@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { updateSteps } from "../src/pi-update.ts";
+import { sourceUpdateSteps, updateSteps } from "../src/pi-update.ts";
 
 // verbatim from a real run: pnpm's cached metadata for the package predated the version
 // its dependency asked for, so resolution failed although npm had it
@@ -14,16 +14,18 @@ exit code: 1`;
 
 const OK = "Updating pi with pnpm install -g --ignore-scripts pi@1.4.0...\n\nexit code: 0";
 
-// replay canned outputs in order, recording every command
+// replay canned outputs in order, recording every command and the directory it ran in
 function fake(outputs: string[]) {
 	const calls: string[] = [];
-	const run = async (command: string, args: string[]) => {
+	const cwds: (string | undefined)[] = [];
+	const run = async (command: string, args: string[], cwd?: string) => {
 		calls.push([command, ...args].join(" "));
+		cwds.push(cwd);
 
 		return outputs.shift() ?? "";
 	};
 
-	return { calls, run };
+	return { calls, cwds, run };
 }
 
 describe("updateSteps", () => {
@@ -60,5 +62,110 @@ describe("updateSteps", () => {
 		await updateSteps(run);
 
 		assert.deepEqual(calls, ["pi update --all"]);
+	});
+});
+
+const ok = (text = "") => `${text}\nexit code: 0`;
+const failed = (text = "") => `${text}\nexit code: 1`;
+
+describe("sourceUpdateSteps", () => {
+	const checkout = { root: "/repo", hydrate: true };
+	const HEAD_A = ok("aaaaaaa");
+	const HEAD_B = ok("bbbbbbb");
+
+	it("updates extensions, then stops after the pull when HEAD did not move", async () => {
+		const { calls, run } = fake([ok("Updated packages"), HEAD_A, ok("Already up to date."), HEAD_A]);
+		const result = await sourceUpdateSteps(checkout, run);
+
+		assert.deepEqual(calls, ["pi update --extensions", "git rev-parse HEAD", "git pull --ff-only", "git rev-parse HEAD"]);
+		assert.equal(result.piUpdated, false);
+	});
+
+	it("reinstalls, hydrates and builds when the pull moved HEAD", async () => {
+		const { calls, cwds, run } = fake([
+			ok("Updated packages"),
+			HEAD_A,
+			ok("Fast-forward"),
+			HEAD_B,
+			ok(),
+			ok(),
+			ok(),
+		]);
+		const result = await sourceUpdateSteps(checkout, run);
+
+		assert.deepEqual(calls, [
+			"pi update --extensions",
+			"git rev-parse HEAD",
+			"git pull --ff-only",
+			"git rev-parse HEAD",
+			"git diff --quiet aaaaaaa bbbbbbb -- package-lock.json",
+			"npm run hydrate:model-data",
+			"npm run build",
+		]);
+		assert.deepEqual(cwds, [undefined, "/repo", "/repo", "/repo", "/repo", "/repo", "/repo"]);
+		assert.equal(result.piUpdated, true);
+	});
+
+	it("reinstalls dependencies when the lockfile moved", async () => {
+		const { calls, run } = fake([
+			ok("Updated packages"),
+			HEAD_A,
+			ok("Fast-forward"),
+			HEAD_B,
+			failed(),
+			ok(),
+			ok(),
+			ok(),
+		]);
+		const result = await sourceUpdateSteps(checkout, run);
+
+		assert.deepEqual(calls.slice(4), [
+			"git diff --quiet aaaaaaa bbbbbbb -- package-lock.json",
+			"npm ci --ignore-scripts",
+			"npm run hydrate:model-data",
+			"npm run build",
+		]);
+		assert.equal(result.piUpdated, true);
+	});
+
+	it("skips hydration when the checkout has no model-data script", async () => {
+		const { calls, run } = fake([ok(), HEAD_A, ok(), HEAD_B, ok(), ok()]);
+		const result = await sourceUpdateSteps({ root: "/repo", hydrate: false }, run);
+
+		assert.equal(calls.includes("npm run hydrate:model-data"), false);
+		assert.equal(calls.at(-1), "npm run build");
+		assert.equal(result.piUpdated, true);
+	});
+
+	it("stops before the pull when updating extensions failed", async () => {
+		const { calls, run } = fake([failed("npm error code EAI_AGAIN")]);
+		const result = await sourceUpdateSteps(checkout, run);
+
+		assert.deepEqual(calls, ["pi update --extensions"]);
+		assert.equal(result.piUpdated, false);
+	});
+
+	it("stops when the pull fails, without rebuilding", async () => {
+		const { calls, run } = fake([ok(), HEAD_A, failed("fatal: Not possible to fast-forward")]);
+		const result = await sourceUpdateSteps(checkout, run);
+
+		assert.deepEqual(calls, ["pi update --extensions", "git rev-parse HEAD", "git pull --ff-only"]);
+		assert.equal(result.piUpdated, false);
+	});
+
+	it("stops when the lockfile diff fails outright", async () => {
+		const { calls, run } = fake([ok(), HEAD_A, ok(), HEAD_B, "fatal: bad revision\nexit code: 128"]);
+		const result = await sourceUpdateSteps(checkout, run);
+
+		assert.equal(calls.at(-1), "git diff --quiet aaaaaaa bbbbbbb -- package-lock.json");
+		assert.equal(result.piUpdated, false);
+	});
+
+	it("reports a failed build as not updated", async () => {
+		const { calls, run } = fake([ok(), HEAD_A, ok(), HEAD_B, ok(), ok(), failed("error TS2304")]);
+		const result = await sourceUpdateSteps(checkout, run);
+
+		assert.equal(calls.at(-1), "npm run build");
+		assert.equal(result.piUpdated, false);
 	});
 });
